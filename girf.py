@@ -1,44 +1,69 @@
+import glob
 import os
 import numpy as np
 from scipy.interpolate import Akima1DInterpolator, interp1d
 from scipy.signal.windows import tukey
 
 
-def _load_girf_axis(girf_dir, axis):
-    folder = os.path.join(girf_dir, axis)
+def _load_girf_axis(girf_dir, axis, order=1):
+    """
+    Load a GIRF written by jbbacon/GIRF_PE_Python
+    (PE_script_OptimizedGIRFCalculation.py), which saves
 
-    girf = np.load(os.path.join(folder, "GIRF_FT.npy"))
-    ro_time = np.asarray(
-        np.load(os.path.join(folder, "roTime.npy"))
-    ).squeeze()
+        SphericalHarmonics_{X|Y|Z}_{order}.npz
+            GIRF_FT  : list of (nRO, 1) arrays -> (ncoef, nRO, 1)
+                       coefficient order: B0, x, y, z, ...
+            freqFull : (nRO,) frequency axis in Hz (fft-shifted)
+            roTime   : not used here
 
-    # Expected GIRF layout: [zeroth, x, y, z] x frequency samples
+    The file is searched for in girf_dir (recursively, so a Results<N>
+    subfolder is fine).
+    """
+    name = f"SphericalHarmonics_{axis.upper()}_{order}.npz"
+    matches = sorted(
+        glob.glob(os.path.join(str(girf_dir), "**", name), recursive=True)
+    )
+
+    if not matches:
+        raise FileNotFoundError(f"Could not find {name} under {girf_dir}")
+    if len(matches) > 1:
+        raise ValueError(
+            f"Found several {name} files, point --girf_dir at one: {matches}"
+        )
+
+    with np.load(matches[0], allow_pickle=True) as d:
+        girf = np.asarray(d["GIRF_FT"])
+        freq = np.asarray(d["freqFull"]).squeeze()
+
+    # (ncoef, nRO, 1) -> (ncoef, nRO)
+    if girf.ndim == 3 and girf.shape[-1] == 1:
+        girf = girf[..., 0]
+
     if girf.ndim != 2:
+        raise ValueError(f"{axis}: unexpected GIRF_FT shape {girf.shape}")
+
+    if girf.shape[0] < 4:
         raise ValueError(
-            f"{axis}: expected a 2D GIRF_FT array; got {girf.shape}"
+            f"{axis}: need at least 4 coefficients (B0, x, y, z); "
+            f"got {girf.shape[0]}"
         )
 
-    if girf.shape[0] != 4 and girf.shape[1] == 4:
-        girf = girf.T
+    girf = girf[:4]  # B0, x, y, z
 
-    if girf.shape[0] != 4:
+    if freq.ndim != 1 or len(freq) != girf.shape[1]:
         raise ValueError(
-            f"{axis}: expected 4 GIRF components "
-            f"(zeroth, x, y, z); got {girf.shape}"
-        )
-
-    if ro_time.ndim != 1 or len(ro_time) != girf.shape[1]:
-        raise ValueError(
-            f"{axis}: roTime length {len(ro_time)} does not match "
+            f"{axis}: freqFull length {len(freq)} does not match "
             f"GIRF length {girf.shape[1]}"
         )
 
-    dt = np.median(np.diff(ro_time))
+    df = np.median(np.diff(freq))
+    if df <= 0 or not np.allclose(np.diff(freq), df, rtol=1e-6):
+        raise ValueError(f"{axis}: freqFull must be uniform and ascending")
 
-    if dt <= 0 or not np.allclose(np.diff(ro_time), dt):
-        raise ValueError(f"{axis}: roTime must be uniformly sampled")
+    # Sampling interval implied by the frequency axis (seconds).
+    dt = 1.0 / (len(freq) * df)
 
-    return girf, dt
+    return girf, freq, dt
 
 
 def _interpolate_complex(x, y, x_new, use_akima):
@@ -47,7 +72,9 @@ def _interpolate_complex(x, y, x_new, use_akima):
     measured band [x[0], x[-1]] get a response of zero (no extrapolation),
     which avoids NaNs (Akima) and unbounded growth (linear).
     """
-    x_new = np.asarray(x_new)
+    x = np.asarray(x).ravel()
+    y = np.asarray(y).ravel()
+    x_new = np.asarray(x_new).ravel()
     inside = (x_new >= x[0]) & (x_new <= x[-1])
     out = np.zeros(x_new.shape, dtype=np.complex128)
 
@@ -66,17 +93,13 @@ def _interpolate_complex(x, y, x_new, use_akima):
     return out
 
 
-def apply_bacon_girf_kspace(k_nominal, t, girf_dir):
+def apply_bacon_girf_kspace(k_nominal, t, girf_dir, order=1):
     """
     Apply the first-order spatial GIRF responses to a 3D nominal
     k-space trajectory.
 
     k_nominal shape: (..., samples, 3)
     t shape: (samples,)
-
-    Each axis folder must contain:
-        GIRF_FT.npy: (4, frequency_samples)
-        roTime.npy:  (frequency_samples,)
     """
 
     k_nominal = np.asarray(k_nominal)
@@ -97,8 +120,11 @@ def apply_bacon_girf_kspace(k_nominal, t, girf_dir):
     if dt <= 0 or not np.allclose(np.diff(t), dt):
         raise ValueError("Trajectory time vector must be uniformly sampled")
 
-    # Load one GIRF for each commanded input-gradient axis.
-    girfs = {axis: _load_girf_axis(girf_dir, axis) for axis in ("x", "y", "z")}
+    # One GIRF per commanded input-gradient axis.
+    girfs = {
+        axis: _load_girf_axis(girf_dir, axis, order)
+        for axis in ("x", "y", "z")
+    }
 
     n = len(t)
     freq = np.fft.fftshift(np.fft.fftfreq(n, d=dt))
@@ -114,11 +140,7 @@ def apply_bacon_girf_kspace(k_nominal, t, girf_dir):
 
     for p, input_axis in enumerate(("x", "y", "z")):
 
-        girf, girf_dt = girfs[input_axis]
-
-        girf_freq = np.fft.fftshift(
-            np.fft.fftfreq(girf.shape[1], d=girf_dt)
-        )
+        girf, girf_freq, girf_dt = girfs[input_axis]
 
         # FFT of the nominal k trajectory along the sample dimension.
         input_k_ft = np.fft.fftshift(
@@ -132,7 +154,7 @@ def apply_bacon_girf_kspace(k_nominal, t, girf_dir):
 
         for output_axis in range(3):
 
-            # GIRF row 0 is zeroth order; rows 1,2,3 are x,y,z.
+            # GIRF row 0 is B0; rows 1,2,3 are x,y,z.
             response = girf[output_axis + 1] / girf_sinc
 
             # Akima for same-axis terms, linear for cross-axis terms.
@@ -159,7 +181,7 @@ def apply_bacon_girf_kspace(k_nominal, t, girf_dir):
     return np.real(k_corrected).reshape(original_shape)
 
 
-def apply_girf_kspace(k_complex, t, girf_dir):
+def apply_girf_kspace(k_complex, t, girf_dir, order=1):
     """
     Convenience wrapper for 2D trajectories stored as kx + 1j*ky.
 
@@ -172,6 +194,6 @@ def apply_girf_kspace(k_complex, t, girf_dir):
         axis=-1,
     )  # (shots, samples, 3)
 
-    k_out = apply_bacon_girf_kspace(k3, t, girf_dir)
+    k_out = apply_bacon_girf_kspace(k3, t, girf_dir, order)
 
     return k_out[..., 0] + 1j * k_out[..., 1]
