@@ -7,10 +7,10 @@ def _load_axis_girf_spectrum(
     dt: float,
 ) -> np.ndarray:
     """
-    Load GIFR_FT.npy and roTime.npy from an axis subfolder (e.g. girf_out/x)
+    Load GIRF_FT.npy and roTime.npy from an axis subfolder (e.g. girf_out/x)
     and align the transfer function onto np.fft.fftfreq(n_samples, d=dt).
     """
-    ft_path = axis_dir / "GIFR_FT.npy"
+    ft_path = axis_dir / "GIRF_FT.npy"
     ro_time_path = axis_dir / "roTime.npy"
 
     h_raw = np.asarray(np.load(ft_path)).ravel()
