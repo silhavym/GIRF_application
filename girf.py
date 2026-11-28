@@ -19,21 +19,40 @@ def _load_girf_axis(girf_dir, axis, order=1):
     The file is searched for in girf_dir (recursively, so a Results<N>
     subfolder is fine).
     """
-    name = f"SphericalHarmonics_{axis.upper()}_{order}.npz"
-    matches = sorted(
-        glob.glob(os.path.join(str(girf_dir), "**", name), recursive=True)
+    base = f"SphericalHarmonics_{axis.upper()}_{order}"
+    root = str(girf_dir)
+
+    # Either the .npz itself, or a folder of the same name holding the
+    # unzipped GIRF_FT.npy / freqFull.npy files.
+    npz_matches = sorted(
+        glob.glob(os.path.join(root, "**", base + ".npz"), recursive=True)
     )
+    dir_matches = sorted(
+        p for p in glob.glob(os.path.join(root, "**", base), recursive=True)
+        if os.path.isdir(p)
+    )
+    matches = npz_matches + dir_matches
 
     if not matches:
-        raise FileNotFoundError(f"Could not find {name} under {girf_dir}")
+        raise FileNotFoundError(f"Could not find {base}(.npz) under {root}")
     if len(matches) > 1:
         raise ValueError(
-            f"Found several {name} files, point --girf_dir at one: {matches}"
+            f"Found several {base} matches, point --girf_dir at one: "
+            f"{matches}"
         )
 
-    with np.load(matches[0], allow_pickle=True) as d:
-        girf = np.asarray(d["GIRF_FT"])
-        freq = np.asarray(d["freqFull"]).squeeze()
+    match = matches[0]
+    if os.path.isdir(match):
+        girf = np.asarray(
+            np.load(os.path.join(match, "GIRF_FT.npy"), allow_pickle=True)
+        )
+        freq = np.asarray(
+            np.load(os.path.join(match, "freqFull.npy"), allow_pickle=True)
+        ).squeeze()
+    else:
+        with np.load(match, allow_pickle=True) as d:
+            girf = np.asarray(d["GIRF_FT"])
+            freq = np.asarray(d["freqFull"]).squeeze()
 
     # (ncoef, nRO, 1) -> (ncoef, nRO)
     if girf.ndim == 3 and girf.shape[-1] == 1:
