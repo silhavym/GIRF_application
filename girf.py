@@ -200,19 +200,32 @@ def apply_bacon_girf_kspace(k_nominal, t, girf_dir, order=1):
     return np.real(k_corrected).reshape(original_shape)
 
 
-def apply_girf_kspace(k_complex, t, girf_dir, order=1):
+def apply_girf_kspace(k_complex, t, girf_dir, order=1, pad=0):
     """
     Convenience wrapper for 2D trajectories stored as kx + 1j*ky.
 
     k_complex shape: (shots, samples), complex
+    pad: number of samples added on each side before the FFT filtering and
+         cropped afterwards. The front is zero (k = 0, gradient off) and the
+         end holds the last k value (gradient off), which removes the
+         wrap-around spikes at the start and end of the readout.
     Returns: (shots, samples), complex (corrected kx + 1j*ky)
     """
     k_complex = np.asarray(k_complex)
+    t = np.asarray(t).squeeze()
+    n = k_complex.shape[-1]
+    if pad > 0:
+        dt = np.median(np.diff(t))
+        front = np.zeros(k_complex.shape[:-1] + (pad,), dtype=complex)
+        back = np.repeat(k_complex[..., -1:], pad, axis=-1)
+        k_complex = np.concatenate([front, k_complex, back], axis=-1)
+        t = t[0] + (np.arange(n + 2 * pad) - pad) * dt
+
     k3 = np.stack(
         [k_complex.real, k_complex.imag, np.zeros_like(k_complex.real)],
         axis=-1,
     )  # (shots, samples, 3)
 
     k_out = apply_bacon_girf_kspace(k3, t, girf_dir, order)
-
-    return k_out[..., 0] + 1j * k_out[..., 1]
+    out = k_out[..., 0] + 1j * k_out[..., 1]
+    return out[..., pad:pad + n] if pad > 0 else out

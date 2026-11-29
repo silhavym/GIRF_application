@@ -32,22 +32,30 @@ def plot_turns(k_nom, k_gir, m, turns=1, plotover=True, out="rosette"):
     fig.tight_layout(); fig.savefig(f"{out}_turns.png", dpi=150); plt.close(fig)
 
 
-def plot_gradient(k_nom, k_gir, m, gamma_hz_per_t, shot=0, zoom_ms=4.0, out="rosette"):
-    """Nominal vs GIRF gradient for one TR (one shot), overlaid: full TR plus
-    zooms on the first and last `zoom_ms`. k assumed in 1/mm."""
+def plot_gradient(k_nom, k_gir, m, gamma_hz_per_t, shot=0, zoom_ms=4.0, out="rosette",
+                  k_gir_nopad=None):
+    """Nominal vs GIRF gradient for one TR (one shot), overlaid.
+    Small full-TR row on top, large zooms on the first and last `zoom_ms` below.
+    If k_gir_nopad is given it is drawn too (dashed) to compare with the padded result."""
     dt = m.adcDwellTimeHz
-    g = lambda k: np.gradient(k, dt) * 1e3 / gamma_hz_per_t * 1e3   # -> mT/m
-    gn, gg = g(k_nom[shot]), g(k_gir[shot])
+    g = lambda k: np.gradient(k, dt) * 1e3 / gamma_hz_per_t * 1e3   # k 1/mm -> mT/m
     t = m.t * 1e3
+    curves = [("nominal", g(k_nom[shot]), dict(lw=1.2)),
+              ("GIRF", g(k_gir[shot]), dict(lw=1.2, alpha=0.85))]
+    if k_gir_nopad is not None:
+        curves.append(("GIRF, no pad", g(k_gir_nopad[shot]), dict(lw=1.0, ls="--")))
     z = int(round(zoom_ms * 1e-3 / dt))
     views = [("full TR", slice(None)), (f"first {zoom_ms:g} ms", slice(0, z)),
              (f"last {zoom_ms:g} ms", slice(len(t) - z, None))]
-    fig, ax = plt.subplots(3, 2, figsize=(15, 9))
+    fig = plt.figure(figsize=(15, 12))
+    gs = fig.add_gridspec(3, 2, height_ratios=[1, 3, 3])
     for r, (name, sl) in enumerate(views):
-        for c, (lab, x, y) in enumerate([("Gx", gn.real, gg.real), ("Gy", gn.imag, gg.imag)]):
-            ax[r, c].plot(t[sl], x[sl], label="nominal", lw=1)
-            ax[r, c].plot(t[sl], y[sl], label="GIRF", lw=1, alpha=0.85)
-            ax[r, c].set_title(f"{lab} - {name}"); ax[r, c].set_ylabel("mT/m"); ax[r, c].grid(True)
-    ax[0, 0].legend(); ax[2, 0].set_xlabel("time (ms)"); ax[2, 1].set_xlabel("time (ms)")
+        for c, (lab, part) in enumerate([("Gx", np.real), ("Gy", np.imag)]):
+            a = fig.add_subplot(gs[r, c])
+            for label, gr, kw in curves:
+                a.plot(t[sl], part(gr)[sl], label=label, **kw)
+            a.set_title(f"{lab} - {name}"); a.set_ylabel("mT/m"); a.grid(True)
+            if r == 0 and c == 0: a.legend(loc="upper right", fontsize=8)
+            if r == 2: a.set_xlabel("time (ms)")
     fig.suptitle(f"Gradient, one TR (shot {shot}), gamma = {gamma_hz_per_t/1e6:.4f} MHz/T")
     fig.tight_layout(); fig.savefig(f"{out}_gradient_TR.png", dpi=150); plt.close(fig)
