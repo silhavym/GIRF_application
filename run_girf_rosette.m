@@ -1,4 +1,4 @@
-function [status, out] = girf_mat(opts)
+function [status, out] = run_girf_rosette(opts)
 %RUN_GIRF_ROSETTE  Run the rosette GIRF python code (run.py) through pixi.
 %
 %   run_girf_rosette()                          % all defaults
