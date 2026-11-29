@@ -30,7 +30,7 @@ arguments
     opts.RepoDir     (1,1) string = ""
     opts.GirfDir     (1,1) string = "girf_output"
     opts.OutDir      (1,1) string = ""
-    opts.NumShots    (1,1) double {mustBeInteger, mustBePositive} = 12
+    opts.NumShots    (1,1) double {mustBeInteger, mustBePositive} = 32
     opts.Turns       (1,1) double {mustBeInteger, mustBePositive} = 1
     opts.PlotOver    (1,1) logical = true
     opts.GShot       (1,1) double {mustBeInteger, mustBeNonnegative} = 0
