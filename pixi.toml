@@ -11,6 +11,8 @@ numpy = ">=1.26"
 pandas = ">=2.1"
 matplotlib = ">=3.8"
 scipy = ">=1.11"
+tornado = ">=6"        # webagg backend: interactive figures in a browser
+tk = "*"                # TkAgg backend: native window when a display exists
 
 [tasks]
 run = "python run.py"

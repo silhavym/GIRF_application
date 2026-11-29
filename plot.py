@@ -1,7 +1,33 @@
 """Interactive plot helpers used by run.py: rosette turns and one-TR gradients."""
+import os
+import sys
+
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import Button, Slider
+
+
+def choose_backend(requested=None):
+    """Pick a backend that can actually show a window and print which one is used.
+    Falls back to 'webagg' (interactive figure in your web browser) when there is no display."""
+    if requested:
+        plt.switch_backend(requested)
+    else:
+        cur = matplotlib.get_backend().lower()
+        headless = sys.platform.startswith("linux") and not (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if cur in ("agg", "pdf", "svg", "ps", "cairo", "template") or headless:
+            for b in ([] if headless else ["QtAgg", "TkAgg", "MacOSX"]) + ["webagg"]:
+                try:
+                    plt.switch_backend(b)
+                    break
+                except Exception:
+                    continue
+    print(f"matplotlib backend: {matplotlib.get_backend()}")
+    if matplotlib.get_backend().lower() == "webagg":
+        print("No window backend available: the figures open in your browser "
+              "(URL printed below; Ctrl-C to quit).")
 
 
 def str2bool(v):
