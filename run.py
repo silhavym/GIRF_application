@@ -5,10 +5,13 @@ import numpy as np
 from girf import apply_girf_kspace
 from properties import MRSI
 from trajectory import Trajectory
+from plot import plot_turns, plot_gradient, str2bool
 
 
-def main(girf_dir: str | Path = "girf_output") -> None:
-    m = MRSI()
+def main(girf_dir: str | Path = "girf_output", numshots: int = 12, turns: int = 1,
+         plotover: bool = True, larmor: float = 127.732, b0: float = 3.0) -> None:
+    m = MRSI(numShots=numshots)
+    gamma = larmor * 1e6 / b0          # Hz/T, from Larmor frequency (MHz) and B0 (T)
     k_girf = apply_girf_kspace(m.KSpaceTrajectory, m.t, girf_dir=girf_dir)
 
     traj_girf = Trajectory(
@@ -39,29 +42,8 @@ def main(girf_dir: str | Path = "girf_output") -> None:
     )
     traj_nom.write_trajectory_to_file("rosette_nom.csv")
 
-    points = int(np.ceil(np.pi / (m.omegaHz * m.adcDwellTimeHz)))
-
-    plt.figure(figsize=(7, 7))
-    for shot in k_girf:
-        plt.plot(shot[:points].real, shot[:points].imag)
-    plt.axis("equal")
-    plt.xlabel("kx")
-    plt.ylabel("ky")
-    plt.title("Rosette - GIRF Trajectory")
-    plt.grid(True)
-    plt.savefig("rosette_girf.png", dpi=150)
-    plt.close()
-
-    plt.figure(figsize=(7, 7))
-    for shot in m.KSpaceTrajectory:
-        plt.plot(shot[:points].real, shot[:points].imag)
-    plt.axis("equal")
-    plt.xlabel("kx")
-    plt.ylabel("ky")
-    plt.title("Rosette - Nominal Trajectory")
-    plt.grid(True)
-    plt.savefig("rosette_nom.png", dpi=150)
-    plt.close()
+    plot_turns(m.KSpaceTrajectory, k_girf, m, turns=turns, plotover=plotover)
+    plot_gradient(m.KSpaceTrajectory, k_girf, m, gamma)
 
 
 if __name__ == "__main__":
@@ -72,5 +54,12 @@ if __name__ == "__main__":
         default=Path("girf_output"),
         help="Path to folder containing x/, y/, and z/ GIRF subdirectories.",
     )
+    parser.add_argument("--numshots", type=int, default=12)
+    parser.add_argument("--turns", type=int, default=1)
+    parser.add_argument("--plotover", type=str2bool, default=True,
+                        help="true: nominal + GIRF of all shots on one axes")
+    parser.add_argument("--larmor", type=float, default=127.732,
+                        help="Larmor frequency in MHz (default 1H at 3 T)")
+    parser.add_argument("--b0", type=float, default=3.0, help="Field strength in T")
     args = parser.parse_args()
-    main(girf_dir=args.girf_dir)
+    main(args.girf_dir, args.numshots, args.turns, args.plotover, args.larmor, args.b0)
